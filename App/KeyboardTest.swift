@@ -19,7 +19,7 @@ struct KeyboardTestView: View {
     #edge{position:fixed;left:0;right:0;height:3px;background:#22c55e;bottom:0}</style>
     <button id="open">Open</button><button id="middle">Middle</button><button id="plain">Plain</button><button id="bar">Suggest</button>
     <button id="side">Side</button><button id="up">Up</button><button id="free">Free</button><button id="paste">Clip</button>
-    <button id="close">Shut</button><button id="other">Nothing</button>
+    <button id="close">Shut</button><button id="other">Nothing</button><button id="save">Keep</button>
     <input id="web" placeholder="web box">
     <p id="pc">PC:</p><p id="log">LOG:</p><div id="edge"></div>
     <script>
@@ -41,6 +41,7 @@ struct KeyboardTestView: View {
     };
     const turn = (way) => () => tell({ turn: way }).then((now) => { log.push('turn:' + now + ':' + (window.deckApp.turn || 0)); show(); });
     $('side').onclick = turn('right'); $('up').onclick = turn('up'); $('free').onclick = turn('auto');
+    $('save').onclick = async () => { const r = JSON.parse(await tell({ saveTest: 1 })); log.push('save:' + (r.said || r.error || JSON.stringify(r))); show(); };
     $('close').onclick = () => tell({ keyboard: 'close' });
     $('other').onclick = () => { pc = ''; at = 0; log = []; show(); };
     window.deckKeyboard = (e) => {

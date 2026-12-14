@@ -3,15 +3,13 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// The other way: what's copied on the PC comes to this device's clipboard. Files can be saved, too: photos and videos in
-/// your photos, everything else in a folder you choose once. That folder isn't Deck's, so nothing in it is lost if Deck is
-/// deleted.
+/// your photos, everything else wherever you want in Files. Nothing of that is Deck's, so it stays if Deck is deleted.
 @MainActor
 final class Fetched {
     static let shared = Fetched()
 
     private(set) var files: [URL] = []
     private static let place = FileManager.default.temporaryDirectory.appendingPathComponent("from the PC", isDirectory: true)
-    private static let folderKey = "folderForFiles"
     /// More than this would take too much memory on the clipboard.
     private static let mostForClipboard = 150_000_000
 
@@ -129,27 +127,28 @@ final class Fetched {
 
     // MARK: Keeping it
 
-    /// Photos and videos go to your photos, everything else to your folder.
+    /// Photos and videos go to your photos. For everything else, iOS asks where to put it.
     func save(over view: UIView?) async -> [String: Any] {
         guard !files.isEmpty else { return words("That isn’t here anymore. Press the button again.") }
-        var toFolder: [URL] = [], inPhotos = 0, refused = false
+        var toFiles: [URL] = [], inPhotos = 0, refused = false
         for file in files {
             let type = UTType(filenameExtension: file.pathExtension) ?? .data
-            guard type.conforms(to: .image) || type.conforms(to: .movie) else { toFolder.append(file); continue }
+            guard type.conforms(to: .image) || type.conforms(to: .movie) else { toFiles.append(file); continue }
             switch await Self.addToPhotos(file, video: type.conforms(to: .movie)) {
             case .done: inPhotos += 1
-            case .refused: refused = true; toFolder.append(file)
-            case .unknown: toFolder.append(file)  // a kind that Photos can't open
+            case .refused: refused = true; toFiles.append(file)
+            case .unknown: toFiles.append(file)  // a kind that Photos can't open
             }
         }
         var said: [String] = []
         if inPhotos > 0 { said.append(inPhotos == 1 ? "Saved to your photos." : "\(inPhotos) saved to your photos.") }
-        if !toFolder.isEmpty {
-            guard let folder = await Self.folder(over: view) else { return ["ok": inPhotos > 0, "cancelled": inPhotos == 0, "said": said.joined(separator: " ")] }
-            let wasPicture = toFolder.contains { (UTType(filenameExtension: $0.pathExtension) ?? .data).conforms(to: .audiovisualContent) || (UTType(filenameExtension: $0.pathExtension) ?? .data).conforms(to: .image) }
-            guard let names = Self.put(toFolder, in: folder) else { return words("That couldn’t be saved in “\(folder.lastPathComponent)”. Choose another folder with ⋯ on the deck.") }
-            said.append((names.count == 1 ? "“\(names[0])” is" : "\(names.count) files are") + " in Files, in “\(folder.lastPathComponent)”."
-                + (refused ? " (Deck may not add to your photos: you can change that in Settings.)" : wasPicture ? " (Photos can’t open that kind.)" : ""))
+        if !toFiles.isEmpty {
+            guard let view else { return words("That didn’t work.") }
+            switch await SaveScreen.ask(toFiles, over: view) {
+            case .saved: said.append((toFiles.count == 1 ? "“\(toFiles[0].lastPathComponent)” is" : "\(toFiles.count) files are") + " saved in Files." + (refused ? " (Deck may not add to your photos: you can change that in Settings.)" : ""))
+            case .closed: said.append("If you pressed Save there, it’s in Files.")
+            case .cancelled: return ["ok": inPhotos > 0, "cancelled": inPhotos == 0, "said": said.joined(separator: " ")]
+            }
         }
         return ["ok": true, "said": said.joined(separator: " ")]
     }
@@ -172,53 +171,6 @@ final class Fetched {
         }
     }
 
-    /// The folder for files. iOS lets Deck keep using the one you chose.
-    private static func folder(over view: UIView?) async -> URL? {
-        if let known = UserDefaults.standard.data(forKey: folderKey) {
-            var old = false
-            if let url = try? URL(resolvingBookmarkData: known, bookmarkDataIsStale: &old) {
-                let open = url.startAccessingSecurityScopedResource()
-                defer { if open { url.stopAccessingSecurityScopedResource() } }
-                if (try? url.checkResourceIsReachable()) == true {
-                    if old { remember(url) }
-                    return url
-                }
-            }
-        }
-        return await choose(over: view)
-    }
-
-    private static func remember(_ url: URL) {
-        if let mark = try? url.bookmarkData(options: .minimalBookmark) { UserDefaults.standard.set(mark, forKey: folderKey) }
-    }
-
-    @discardableResult
-    static func choose(over view: UIView?) async -> URL? {
-        guard let view, let url = await FolderPicker.ask(over: view) else { return nil }
-        let open = url.startAccessingSecurityScopedResource()
-        defer { if open { url.stopAccessingSecurityScopedResource() } }
-        remember(url)
-        return url
-    }
-
-    /// Returns their names there, or nil if it didn't work. Never replaces a file.
-    private static func put(_ files: [URL], in folder: URL) -> [String]? {
-        let open = folder.startAccessingSecurityScopedResource()
-        defer { if open { folder.stopAccessingSecurityScopedResource() } }
-        var names: [String] = []
-        for file in files {
-            let stem = file.deletingPathExtension().lastPathComponent, ending = file.pathExtension.isEmpty ? "" : "." + file.pathExtension
-            var target = folder.appendingPathComponent(file.lastPathComponent), number = 2, worked = false
-            while FileManager.default.fileExists(atPath: target.path) { target = folder.appendingPathComponent("\(stem) \(number)\(ending)"); number += 1 }
-            NSFileCoordinator().coordinate(writingItemAt: target, options: [], error: nil) { place in
-                worked = (try? FileManager.default.copyItem(at: file, to: place)) != nil
-            }
-            guard worked else { return nil }
-            names.append(target.lastPathComponent)
-        }
-        return names
-    }
-
     func share(over view: UIView?) -> [String: Any] {
         guard !files.isEmpty else { return words("That isn’t here anymore. Press the button again.") }
         guard let view, var top = view.window?.rootViewController else { return words("That didn’t work.") }
@@ -231,50 +183,48 @@ final class Fetched {
     }
 
     #if DEBUG
-    /// For ios_send.py: use this folder instead of asking.
-    static func pretendFolder() -> URL {
-        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("My folder", isDirectory: true)
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        remember(url)
-        return url
+    /// For KeyboardTests.swift: saving a file that's made up.
+    func saveTest(over view: UIView?) async -> [String: Any] {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("Try \(Int.random(in: 1000...9999)).pdf")
+        try? Data("%PDF-1.4".utf8).write(to: file)
+        files = [file]
+        return await save(over: view)
     }
     #endif
 }
 
-/// iOS's own screen for choosing a folder.
+/// iOS's own screen for saving files somewhere. iOS does the saving itself, so this also works in an app that was signed by
+/// someone else. (Keeping a folder you chose doesn't: "Open" does nothing then, because iOS only gives a folder to an app
+/// whose signature has the same name.)
 @MainActor
-private final class FolderPicker: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
-    private var chosen: ((URL?) -> Void)?
+private final class SaveScreen: NSObject, UIDocumentPickerDelegate {
+    enum Answer { case saved, cancelled, closed }
+    private var answer: ((Answer) -> Void)?
 
-    static func ask(over view: UIView) async -> URL? {
-        guard var top = view.window?.rootViewController else { return nil }
+    static func ask(_ files: [URL], over view: UIView) async -> Answer {
+        guard var top = view.window?.rootViewController else { return .cancelled }
         while let next = top.presentedViewController { top = next }
-        // Say what it's for first: iOS's screen itself doesn't.
-        let go = await withCheckedContinuation { (waiting: CheckedContinuation<Bool, Never>) in
-            let words = UIAlertController(title: "Where should files from your PC go?", message: "Choose or make a folder, for example in iCloud Drive. Deck will use it from now on, and everything in it stays if you ever delete Deck.", preferredStyle: .alert)
-            words.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in waiting.resume(returning: false) })
-            words.addAction(UIAlertAction(title: "Choose a folder", style: .default) { _ in waiting.resume(returning: true) })
-            top.present(words, animated: true)
-        }
-        guard go else { return nil }
-        let picker = FolderPicker()
-        let url = await withCheckedContinuation { (waiting: CheckedContinuation<URL?, Never>) in
-            picker.chosen = { waiting.resume(returning: $0) }
-            let screen = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
-            screen.delegate = picker
-            screen.presentationController?.delegate = picker
+        let me = SaveScreen(), screen = UIDocumentPickerViewController(forExporting: files, asCopy: true)
+        screen.shouldShowFileExtensions = true
+        screen.delegate = me
+        let result = await withCheckedContinuation { (waiting: CheckedContinuation<Answer, Never>) in
+            me.answer = { waiting.resume(returning: $0) }
             top.present(screen, animated: true)
+            Task {  // if iOS closes it without a word
+                repeat { try? await Task.sleep(nanoseconds: 500_000_000) } while screen.presentingViewController != nil
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                me.done(.closed)
+            }
         }
-        withExtendedLifetime(picker) {}
-        return url
+        withExtendedLifetime(me) {}
+        return result
     }
 
-    private func done(_ url: URL?) {
-        chosen?(url)
-        chosen = nil
+    private func done(_ what: Answer) {
+        answer?(what)
+        answer = nil
     }
 
-    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { done(urls.first) }
-    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { done(nil) }
-    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { done(nil) }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { done(.saved) }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { done(.cancelled) }
 }

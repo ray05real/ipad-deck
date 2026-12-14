@@ -87,6 +87,25 @@ final class KeyboardTests: XCTestCase {
         clip("a new screenshot", "picture:60x90:21600:top=0,0,25")  // (255, or 254 after matching the colors)
     }
 
+    /// Saving a file with iOS's own screen for that.
+    func testSaving() {
+        for button in ["Cancel", "Save"] {
+            press("Nothing")
+            press("Keep")
+            Thread.sleep(forTimeInterval: 5)
+            picture("9 \(button)")
+            let there = app.navigationBars.buttons[button].firstMatch, anywhere = app.buttons[button].firstMatch
+            let key = there.waitForExistence(timeout: 20) ? there : anywhere
+            print("DECK the save screen has \(button): \(key.exists), buttons: \(app.buttons.allElementsBoundByIndex.prefix(30).map(\.label))")
+            XCTAssertTrue(key.exists, button)
+            if key.exists { key.tap() }
+            let until = Date().addingTimeInterval(20)
+            while !text("LOG:").contains("save:"), Date() < until { Thread.sleep(forTimeInterval: 0.4) }
+            print("DECK after \(button): \(text("LOG:"))")
+            XCTAssertTrue(text("LOG:").contains(button == "Save" ? "saved in Files" : "cancelled"), button)
+        }
+    }
+
     /// What's copied on the device, ready for the PC.
     func testPaste() {
         UIPasteboard.general.string = "https://example.com/a?b=1"

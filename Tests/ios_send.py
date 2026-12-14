@@ -57,23 +57,20 @@ subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__f
 wanted = {"Invoice è.pdf": b"%PDF-1.4" + os.urandom(9_000_000), "Photo.png": open("picture.png", "rb").read(), "empty.txt": b"", "no ending": b"abc"}
 fake_pc.copied.clear()
 fake_pc.copied["files"] = wanted
-for again in (False, True):
-    r = ask({"fetch": True})
-    check("four files arrive", r.get("ok") and r.get("files") == list(wanted) and r.get("clipboard") is True, r)
-    t = ask({"gotTest": 1})
-    check("exactly the same, byte for byte", t.get("sums") == [hashlib.sha256(d).hexdigest() for d in wanted.values()], t)
-    check("and are on the clipboard", "com.adobe.pdf" in t.get("clipboard", []), t)
-    r = ask({"got": "save"})
-    check("the photo is saved in Photos, the rest in the folder", r.get("ok") and "Saved to your photos." in r.get("said", "") and "3 files are in Files" in r.get("said", ""), r)
-    t = ask({"gotTest": 1})
-    check("the folder has the right files" + (", and nothing was replaced" if again else ""), t.get("folder") == sorted(["Invoice è.pdf", "empty.txt", "no ending"] + (["Invoice è 2.pdf", "empty 2.txt", "no ending 2"] if again else [])), t)
+r = ask({"fetch": True})
+check("four files arrive", r.get("ok") and r.get("files") == list(wanted) and r.get("clipboard") is True, r)
+t = ask({"gotTest": 1})
+check("exactly the same, byte for byte", t.get("sums") == [hashlib.sha256(d).hexdigest() for d in wanted.values()], t)
+check("and are on the clipboard", "com.adobe.pdf" in t.get("clipboard", []), t)
+fake_pc.copied["files"] = {"Photo.png": wanted["Photo.png"]}
+ask({"fetch": True})
+r = ask({"got": "save"})
+check("a photo is saved in Photos", r.get("said") == "Saved to your photos.", r)
 big = os.urandom(1 << 20) * 170
 fake_pc.copied["files"] = {"Long video.mp4": big}
 r = ask({"fetch": True}, 180)
 check("a 178 MB video arrives, but isn't put on the clipboard", r.get("ok") and r.get("clipboard") is False, r)
 check("exactly the same, too", ask({"gotTest": 1}).get("sums") == [hashlib.sha256(big).hexdigest()])
-r = ask({"got": "save"})
-check("a video that Photos can't open goes to the folder", r.get("ok") and "Long video.mp4" in r.get("said", "") and "can’t open" in r.get("said", ""), r)
 
 fake_pc.sessions.clear()
 queue.append({"do": {"sendTest": 9_000_000}})
