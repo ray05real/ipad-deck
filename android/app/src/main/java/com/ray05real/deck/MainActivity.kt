@@ -2,6 +2,7 @@ package com.ray05real.deck
 
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -49,10 +50,13 @@ class MainActivity : AppCompatActivity() {
     private var scanning = false
     private var told = ""
     private var choosing: ValueCallback<Array<Uri>>? = null
+    private var picked: CompletableDeferred<List<Uri>>? = null
+    private lateinit var sender: Sender
     private var allowed: CompletableDeferred<Boolean>? = null
 
     private val camera = registerForActivityResult(ScanContract()) { result -> result.contents?.let(::use) }
     private val picture = registerForActivityResult(ActivityResultContracts.GetContent()) { uri -> choosing?.onReceiveValue(uri?.let { arrayOf(it) } ?: emptyArray()); choosing = null }
+    private val files = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { picked?.complete(it) }
     private val ask = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed?.complete(it) }
 
     override fun onCreate(state: Bundle?) {
@@ -65,6 +69,7 @@ class MainActivity : AppCompatActivity() {
         root = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#0B0D12")) }
         typer = Typer(this) { event -> run("window.deckKeyboard?.($event)") }
         web = panel()
+        sender = Sender(this, deck) { what -> run("window.deckSending?.(${what ?: "null"})") }
         // Sliding from the edge of the trackpad moves the mouse; it isn't Android's gesture for going back.
         if (Build.VERSION.SDK_INT >= 29) web.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> v.systemGestureExclusionRects = listOf(Rect(0, 0, v.width, v.height)) }
         page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(28), dp(28), dp(28), dp(28)) }
@@ -169,6 +174,13 @@ class MainActivity : AppCompatActivity() {
         }
         m.has("turn") -> { m.getString("turn").takeIf { it.isNotEmpty() }?.let { vault.turn = it; turn(it) }; vault.turn }
         m.has("paste") -> paste()
+        m.has("pick") -> {
+            val waiting = CompletableDeferred<List<Uri>>().also { picked?.complete(emptyList()); picked = it }
+            files.launch(if (m.getString("pick") == "photos") arrayOf("image/*", "video/*") else arrayOf("*/*"))
+            val chosen = waiting.await()
+            if (chosen.isEmpty()) JSONObject().put("ok", false).put("cancelled", true).toString() else send(chosen)
+        }
+        m.has("stopSending") -> { sender.stopped = true; "" }
         m.has("scan") -> { scanning = true; typer.close(); show(); "" }
         else -> String(deck.request(m.getString("path").also { path -> require(path.isNotEmpty() && path.all { it in 'a'..'z' }) }, m.getString("body").toByteArray()))
     }
@@ -181,10 +193,18 @@ class MainActivity : AppCompatActivity() {
         }
         val copied = Clipboard.read(this, vault)
         if (copied.has("error")) return copied.put("ok", false).toString()
+        if (copied.has("files")) return send(getSystemService(ClipboardManager::class.java).primaryClip?.let(Outgoing::uris).orEmpty())
         return runCatching {
             deck.request("ping", "{}".toByteArray())  // the PC only takes big messages in a conversation that's going
             String(deck.request("paste", copied.toString().toByteArray()))
         }.getOrDefault("""{"ok":false,"error":"Can’t reach your PC."}""")
+    }
+
+    private suspend fun send(uris: List<Uri>): String {
+        run("window.deckSending?.({text:'Getting it ready…',part:0})")
+        val files = Outgoing.from(this, uris)
+        if (files.isEmpty()) { run("window.deckSending?.(null)"); return JSONObject().put("ok", false).put("error", "That couldn’t be read.").toString() }
+        return sender.send(files).toString()
     }
 
     /** Deck's own orientation lock, which also works sideways. */
@@ -279,7 +299,7 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         /** Makes this app look the same to the panel as the iPhone app. */
-        const val BRIDGE = """<script>window.deckApp={keyboard:1,paste:1,turn:1,name:'Android'};(()=>{let n=0;const waiting=new Map();
+        const val BRIDGE = """<script>window.deckApp={keyboard:1,paste:1,files:1,turn:1,name:'Android'};(()=>{let n=0;const waiting=new Map();
 window.deckReply=(id,answer,failed)=>{const w=waiting.get(id);waiting.delete(id);if(w)failed?w[1](new Error('offline')):w[0](answer)};
 window.webkit={messageHandlers:{deck:{postMessage:(m)=>new Promise((yes,no)=>{waiting.set(++n,[yes,no]);DeckAndroid.post(n,JSON.stringify(m))})}}}})();</script>"""
     }

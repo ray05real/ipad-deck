@@ -96,6 +96,23 @@ got = (pasted or {}).get("paste") or {}
 size = len(zlib.decompress(got["image"], -15)) if got.get("image") else 0
 check("the newest screenshot is pasted, in the form the PC expects", size and size == got["width"] * got["height"] * 4, {k: v for k, v in got.items() if k != "image"} or pasted)
 
+# Choose a video in Android's own screen for that. It's a made-up one.
+made = os.urandom(1 << 20) * 30
+with open("made.mp4", "wb") as f: f.write(made)
+adb("push", "made.mp4", "/sdcard/Download/Made up.mp4")
+shell("content", "call", "--uri", "content://media", "--method", "scan_volume", "--arg", "external_primary")
+time.sleep(3)
+queue.append({"do": {"pick": "files"}})
+time.sleep(3)
+picture("4b choose a file")
+found = tap("Made up.mp4", 15)
+if not found:
+    tap("Show roots", 5); tap("Downloads", 10); found = tap("Made up.mp4", 15)
+if not wait(lambda e: "files" in e, 5): tap("(?:Select|Open)", 8)
+sent = wait(lambda e: "files" in e, 60)
+check("a 30 MB video arrives, with its name, exactly the same", sent and sent["files"][0]["name"] == "Made up.mp4" and bytes(sent["files"][0]["data"]) == made, sent and (sent["files"][0]["name"], len(sent["files"][0]["data"])) or found)
+check("and the panel is told", wait(lambda e: "pick" in str(e.get("did")) and '"ok":true' in e.get("answer", "")), events[-2:] if not sent else "")
+
 # The PC was restarted: it forgot the conversation, but still knows the phone.
 fake_pc.sessions.clear()
 queue.append({"ask": "'again'"})
