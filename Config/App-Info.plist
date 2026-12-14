@@ -4,6 +4,8 @@
 <dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Deck scans the code on your PC to connect to it.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>When you paste from this device, Deck looks if you just took a screenshot, so you don’t have to copy it first. It looks at nothing else.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Deck sends your button presses to your PC over your Wi-Fi.</string>
 	<key>NSAppTransportSecurity</key>

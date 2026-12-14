@@ -13,6 +13,7 @@ struct DeckApp: App {
                 .environmentObject(deck)
                 .preferredColorScheme(.dark)
                 .statusBarHidden(true)
+                .onAppear { Screenshot.watch() }
                 .persistentSystemOverlays(.hidden)
                 .task(id: scenePhase) {
                     // A button panel should stay lit while it's on screen.

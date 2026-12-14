@@ -8,9 +8,11 @@ enum Clipboard {
     /// Either something to send, or what to tell you instead.
     @MainActor
     static func read(in view: UIView?) async -> (body: [String: Any]?, problem: String) {
+        // A screenshot that was just taken goes first: that's usually what you want to show.
+        if let picture = await Screenshot.fresh() { return await packed(picture) }
         let board = UIPasteboard.general
         guard board.hasImages || board.hasStrings || board.hasURLs else {
-            return (nil, "There’s nothing copied on this \(device) yet. Copy a text, a link or a picture first.")
+            return (nil, "There’s nothing copied on this \(device) yet. Take a screenshot, or copy a text, a link or a picture first.")
         }
         // iOS may ask for permission here. If it isn't given, it hands over nothing.
         if board.hasImages, let image = board.image { return await packed(image) }
