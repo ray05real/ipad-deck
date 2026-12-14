@@ -6,7 +6,7 @@ name: Build the .ipa
 on:
   push:
     branches: [main]
-    paths-ignore: ["README.md"]
+    paths-ignore: ["README.md", "android/**", ".github/workflows/android.yml"]
   workflow_dispatch:
 
 permissions:

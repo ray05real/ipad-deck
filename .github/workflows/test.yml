@@ -4,6 +4,7 @@ name: Try it on a simulator
 on:
   push:
     branches-ignore: [main]
+    paths-ignore: ["README.md", "android/**", ".github/workflows/android.yml"]
 
 permissions:
   contents: read

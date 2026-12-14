@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <style name="Deck" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">#0B0D12</item>
+        <item name="colorPrimary">#2563EB</item>
+        <item name="colorAccent">#5B8DEF</item>
+        <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="o_mr1">shortEdges</item>
+    </style>
+</resources>

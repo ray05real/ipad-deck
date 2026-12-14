@@ -1,0 +1,115 @@
+"""Installs the app on the simulated phone, connects it to the pretend PC and tries what matters."""
+import os, re, subprocess, sys, time, zlib
+
+import fake_pc
+from fake_pc import events, queue
+
+apk, pictures = sys.argv[1:3]
+os.makedirs(pictures, exist_ok=True)
+failed = []
+
+
+def adb(*args, **more): return subprocess.run(["adb", *args], capture_output=True, text=True, timeout=120, **more).stdout
+def shell(*args): return adb("shell", *args)
+def picture(name):
+    with open(f"{pictures}/{name}.png", "wb") as f: subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=f)
+def check(what, good, seen=""):
+    print("ok  " if good else "FAIL", what, "" if good else f"-> {seen}", flush=True)
+    if not good: failed.append(what)
+def wait(test, seconds=15):
+    end = time.time() + seconds
+    while time.time() < end:
+        for e in list(events):
+            if test(e): return e
+        time.sleep(0.2)
+def tap(words, seconds=15):
+    """Tap what has these words on it."""
+    end = time.time() + seconds
+    while time.time() < end:
+        shell("uiautomator", "dump", "/sdcard/ui.xml")
+        found = re.search(r'(?:text|content-desc)="' + words + r'"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', shell("cat", "/sdcard/ui.xml"), re.I)
+        if found:
+            l, t, r, b = map(int, found.groups())
+            shell("input", "tap", str((l + r) // 2), str((t + b) // 2))
+            return True
+        time.sleep(0.5)
+    return False
+
+
+fake_pc.start()
+print(adb("install", "-r", apk))
+adb("logcat", "-c")
+shell("am", "start", "-W", "-n", "com.ray05real.deck/.MainActivity")
+time.sleep(3)
+picture("1 connect")
+shell("am", "start", "-a", "android.intent.action.VIEW", "-d", "'" + fake_pc.link("10.0.2.2", 8765) + "'", "com.ray05real.deck")
+check("asks before connecting to a scanned link", tap("Connect"))
+check("is added to the PC", wait(lambda e: "paired" in e, 30))
+start = wait(lambda e: "app" in e, 30)
+check("shows the panel", start, events)
+check("the panel knows what this app can do", start and start["app"].get("keyboard") and start["app"].get("paste"), start)
+time.sleep(1)
+picture("2 panel")
+
+queue.append({"do": {"keyboard": "open", "start": "", "autocorrect": True}})
+opened = wait(lambda e: e.get("open") is True)
+check("the keyboard opens, and the panel knows how high it is", opened and opened["covers"] > 100, opened)
+time.sleep(1)
+picture("3 keyboard")
+shell("input", "text", "hello")
+check("typing arrives", wait(lambda e: e.get("text") == "hello"), [e for e in events if "text" in e])
+shell("input", "keyevent", "KEYCODE_DEL")
+check("deleting arrives", wait(lambda e: e.get("text") == "hell"), [e for e in events if "text" in e][-3:])
+shell("input", "keyevent", "KEYCODE_ENTER")
+check("Enter arrives", wait(lambda e: e.get("text") == "hell\n"), [e for e in events if "text" in e][-3:])
+time.sleep(0.5)
+shell("input", "keyevent", "KEYCODE_DEL")
+check("deleting with nothing typed here goes to the PC", wait(lambda e: e.get("key") == "backspace"), events[-3:])
+shell("input", "keyevent", "KEYCODE_BACK")
+check("Back closes the keyboard", wait(lambda e: e.get("open") is False), events[-3:])
+
+queue.append({"tap": True})
+time.sleep(1.5)
+queue.append({"ask": "document.activeElement.id + ' ' + (window.deckBack ? 1 : 0)"})
+check("a text box on the panel itself can be used", wait(lambda e: e.get("value", "").startswith("own")), events[-3:])
+
+queue.append({"do": {"turn": "right"}})
+check("the screen can be kept sideways", wait(lambda e: e.get("answer") == "right"), events[-3:])
+time.sleep(3)
+picture("4 sideways")
+queue.append({"ask": "innerWidth > innerHeight"})
+check("and turns", wait(lambda e: e.get("value") == "true"), events[-3:])
+queue.append({"do": {"turn": "auto"}})
+time.sleep(3)
+
+# A picture that looks like a screenshot that was just taken.
+shell("pm", "grant", "com.ray05real.deck", "android.permission.READ_MEDIA_IMAGES")
+shell("mkdir", "-p", "/sdcard/Pictures/Screenshots")
+shell("screencap", "-p", "/sdcard/Pictures/Screenshots/Screenshot_test.png")
+shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file:///sdcard/Pictures/Screenshots/Screenshot_test.png")
+shell("content", "call", "--uri", "content://media", "--method", "scan_volume", "--arg", "external_primary")
+time.sleep(4)
+queue.append({"do": {"paste": True}})
+pasted = wait(lambda e: "paste" in e or "paste" in e.get("did", {}), 30)
+got = (pasted or {}).get("paste") or {}
+size = len(zlib.decompress(got["image"], -15)) if got.get("image") else 0
+check("the newest screenshot is pasted, in the form the PC expects", size and size == got["width"] * got["height"] * 4, {k: v for k, v in got.items() if k != "image"} or pasted)
+
+# The PC was restarted: it forgot the conversation, but still knows the phone.
+fake_pc.sessions.clear()
+queue.append({"ask": "'again'"})
+check("connects again by itself after the PC was restarted", wait(lambda e: e.get("value") == "again"), events[-3:])
+before = len([e for e in events if "app" in e])
+shell("am", "force-stop", "com.ray05real.deck")
+shell("am", "start", "-W", "-n", "com.ray05real.deck/.MainActivity")
+end = time.time() + 20
+while time.time() < end and len([e for e in events if "app" in e]) == before: time.sleep(0.3)
+check("still connected after closing the app", len([e for e in events if "app" in e]) > before)
+fake_pc.devices.clear(); fake_pc.sessions.clear()
+check("says so when the phone was removed on the PC", tap("This phone was removed on your PC. Scan a new code to add it again.", 20))
+picture("5 removed")
+with open(f"{pictures}/log.txt", "w") as f: f.write(adb("logcat", "-d", "-v", "brief", "*:W"))
+crash = adb("logcat", "-d", "-b", "crash")
+check("never crashed", "com.ray05real.deck" not in crash, crash[-3000:])
+print("ALL GOOD" if not failed else f"{len(failed)} FAILED: {failed}")
+sys.exit(bool(failed))
