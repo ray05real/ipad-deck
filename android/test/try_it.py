@@ -39,6 +39,7 @@ def tap(words, seconds=15):
 fake_pc.start()
 print(adb("install", "-r", apk))
 adb("logcat", "-c")
+shell("settings", "put", "secure", "immersive_mode_confirmations", "confirmed")  # Android's own "Viewing full screen", shown once
 shell("am", "start", "-W", "-n", "com.ray05real.deck/.MainActivity")
 time.sleep(3)
 picture("1 connect")
