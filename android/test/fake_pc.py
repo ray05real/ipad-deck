@@ -83,6 +83,6 @@ class PC(BaseHTTPRequestHandler):
 
 def start(port=8765):
     import threading
-    server = ThreadingHTTPServer(("0.0.0.0", port), PC)
+    server = ThreadingHTTPServer(("127.0.0.1", port), PC)  # the simulated phone reaches it as 10.0.2.2
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
