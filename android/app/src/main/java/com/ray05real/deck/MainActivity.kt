@@ -52,6 +52,7 @@ class MainActivity : AppCompatActivity() {
     private var choosing: ValueCallback<Array<Uri>>? = null
     private var picked: CompletableDeferred<List<Uri>>? = null
     private lateinit var sender: Sender
+    private lateinit var fetcher: Fetcher
     private var allowed: CompletableDeferred<Boolean>? = null
 
     private val camera = registerForActivityResult(ScanContract()) { result -> result.contents?.let(::use) }
@@ -70,6 +71,7 @@ class MainActivity : AppCompatActivity() {
         typer = Typer(this) { event -> run("window.deckKeyboard?.($event)") }
         web = panel()
         sender = Sender(this, deck) { what -> run("window.deckSending?.(${what ?: "null"})") }
+        fetcher = Fetcher(this, deck, sender) { what -> run("window.deckSending?.(${what ?: "null"})") }
         // Sliding from the edge of the trackpad moves the mouse; it isn't Android's gesture for going back.
         if (Build.VERSION.SDK_INT >= 29) web.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> v.systemGestureExclusionRects = listOf(Rect(0, 0, v.width, v.height)) }
         page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(28), dp(28), dp(28), dp(28)) }
@@ -179,6 +181,15 @@ class MainActivity : AppCompatActivity() {
             files.launch(if (m.getString("pick") == "photos") arrayOf("image/*", "video/*") else arrayOf("*/*"))
             val chosen = waiting.await()
             if (chosen.isEmpty()) JSONObject().put("ok", false).put("cancelled", true).toString() else send(chosen)
+        }
+        m.has("fetch") -> fetcher.get().toString()
+        m.has("got") -> when (m.getString("got")) {
+            "save" -> fetcher.save().toString()
+            else -> {
+                val sheet = fetcher.share()
+                if (sheet != null) startActivity(sheet)
+                (if (sheet != null) JSONObject().put("ok", true).put("cancelled", true) else JSONObject().put("ok", false).put("error", "That isn’t here anymore. Press the button again.")).toString()
+            }
         }
         m.has("stopSending") -> { sender.stopped = true; "" }
         m.has("scan") -> { scanning = true; typer.close(); show(); "" }
@@ -299,7 +310,7 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         /** Makes this app look the same to the panel as the iPhone app. */
-        const val BRIDGE = """<script>window.deckApp={keyboard:1,paste:1,files:1,turn:1,name:'Android'};(()=>{let n=0;const waiting=new Map();
+        const val BRIDGE = """<script>window.deckApp={keyboard:1,paste:1,files:1,fetch:1,turn:1,name:'Android'};(()=>{let n=0;const waiting=new Map();
 window.deckReply=(id,answer,failed)=>{const w=waiting.get(id);waiting.delete(id);if(w)failed?w[1](new Error('offline')):w[0](answer)};
 window.webkit={messageHandlers:{deck:{postMessage:(m)=>new Promise((yes,no)=>{waiting.set(++n,[yes,no]);DeckAndroid.post(n,JSON.stringify(m))})}}}})();</script>"""
     }

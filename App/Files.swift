@@ -144,7 +144,7 @@ final class FilePicker: NSObject, PHPickerViewControllerDelegate, UIDocumentPick
 
 /// A little more time to finish if you leave Deck while it's sending.
 @MainActor
-private final class MoreTime {
+final class MoreTime {
     private var task = UIBackgroundTaskIdentifier.invalid
 
     init() {

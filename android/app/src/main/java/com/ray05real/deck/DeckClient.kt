@@ -102,7 +102,7 @@ class DeckClient(private val vault: Vault, private val scope: CoroutineScope) {
             val pairing = pairing ?: break
             val number = ++count
             val sealed = withContext(Dispatchers.Default) { Crypto.seal(body, link.toPC, number, "request\n$path") }
-            val answer = post("http://${link.host}:${pairing.port}/api/$path", sealed, if (path in setOf("press", "paste", "filepart", "files")) 60_000 else 5000,
+            val answer = post("http://${link.host}:${pairing.port}/api/$path", sealed, if (path in setOf("press", "paste", "filepart", "files", "copied", "copiedpart")) 60_000 else 5000,
                 mapOf("X-Deck-Session" to link.session, "X-Deck-Count" to number.toString()))
             if (answer?.second == 200) {
                 val opened = runCatching { Crypto.open(answer.first, link.toDevice, number, "reply\n$path") }.getOrNull()

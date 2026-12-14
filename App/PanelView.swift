@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import UIKit
 import WebKit
@@ -18,7 +19,7 @@ struct PanelView: UIViewRepresentable {
         // (Clipboard.swift), and on an iPhone, its own orientation lock (Turn.swift).
         let turn = UIDevice.current.userInterfaceIdiom == .phone ? 1 : 0
         settings.userContentController.addUserScript(
-            WKUserScript(source: "window.deckApp = { keyboard: 1, paste: 1, files: 1, turn: \(turn), name: '\(Clipboard.device)' };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            WKUserScript(source: "window.deckApp = { keyboard: 1, paste: 1, files: 1, fetch: 1, folder: 1, turn: \(turn), name: '\(Clipboard.device)' };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let web = PanelWebView(frame: .zero, configuration: settings)
         web.navigationDelegate = context.coordinator
         web.isOpaque = false
@@ -75,6 +76,12 @@ struct PanelView: UIViewRepresentable {
                 case .problem(let problem): return (words(["error": problem + Screenshot.report()]), nil)
                 }
             }
+            if body["gotTest"] != nil {  // for ios_send.py: what arrived, and what's on the clipboard and in the folder now
+                let folder = Fetched.pretendFolder()
+                let sums = Fetched.shared.files.map { SHA256.hash(data: (try? Data(contentsOf: $0)) ?? Data()).map { String(format: "%02x", $0) }.joined() }
+                let inFolder = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
+                return (words(["sums": sums, "folder": inFolder, "clipboard": UIPasteboard.general.types, "text": UIPasteboard.general.string ?? ""]), nil)
+            }
             if let size = body["sendTest"] as? Int {  // for ios_send.py: a file that's made up, through everything but the choosing
                 let made = FileManager.default.temporaryDirectory.appendingPathComponent("Made up.mov")
                 var bytes = Data(count: size)
@@ -91,6 +98,16 @@ struct PanelView: UIViewRepresentable {
             #endif
             if body["paste"] != nil { return (await paste(), nil) }
             if let what = body["pick"] as? String { return (await pick(what), nil) }
+            if body["fetch"] != nil { return (words(await Fetched.shared.get(from: deck) { self.sending($0) }), nil) }
+            if let what = body["got"] as? String {
+                switch what {
+                case "save": return (words(await Fetched.shared.save(over: view)), nil)
+                case "share": return (words(Fetched.shared.share(over: view)), nil)
+                default:
+                    let folder = await Fetched.choose(over: view)
+                    return (words(["ok": folder != nil, "said": folder.map { "Files will go to “\($0.lastPathComponent)” from now on." } ?? ""]), nil)
+                }
+            }
             if body["stopSending"] != nil {
                 deck.stopped = true
                 return ("", nil)

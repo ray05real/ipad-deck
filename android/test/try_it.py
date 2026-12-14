@@ -1,5 +1,5 @@
 """Installs the app on the simulated phone, connects it to the pretend PC and tries what matters."""
-import os, re, subprocess, sys, time, zlib
+import hashlib, json, os, re, subprocess, sys, time, zlib
 
 import fake_pc
 from fake_pc import events, queue
@@ -112,6 +112,45 @@ if not wait(lambda e: "files" in e, 5): tap("(?:Select|Open)", 8)
 sent = wait(lambda e: "files" in e, 60)
 check("a 30 MB video arrives, with its name, exactly the same", sent and sent["files"][0]["name"] == "Made up.mp4" and bytes(sent["files"][0]["data"]) == made, sent and (sent["files"][0]["name"], len(sent["files"][0]["data"])) or found)
 check("and the panel is told", wait(lambda e: "pick" in str(e.get("did")) and '"ok":true' in e.get("answer", "")), events[-2:] if not sent else "")
+
+# The other way: what's copied on the PC.
+def ask(what, seconds=60):
+    before = len(events)
+    queue.append({"do": what})
+    end = time.time() + seconds
+    while time.time() < end:
+        for e in events[before:]:
+            if e.get("did") == what: return json.loads(e["answer"] or "{}")
+        time.sleep(0.2)
+    return {}
+
+
+fake_pc.copied["text"] = "Ciao from the PC"
+r = ask({"fetch": True})
+check("a text copied on the PC arrives", r.get("ok") and "text" in r, r)
+pasted = ask({"paste": True})
+check("and is on the clipboard", wait(lambda e: (e.get("paste") or {}).get("text") == "Ciao from the PC", 10), events[-2:])
+fake_pc.copied.clear()
+wanted = {"Invoice è.pdf": b"%PDF-1.4" + os.urandom(9_000_000), "Photo.png": open(f"{pictures}/1 connect.png", "rb").read(), "empty.txt": b""}
+fake_pc.copied["files"] = wanted
+r = ask({"fetch": True})
+check("three files arrive", r.get("ok") and r.get("files") == list(wanted) and r.get("clipboard") is True, r)
+events.append({"mark": 1}); pasted = ask({"paste": True})
+back = next((e["files"] for e in reversed(events) if "files" in e), [])
+check("pasting them again gives the same files, byte for byte", {f["name"]: bytes(f["data"]) for f in back} == wanted, [(f["name"], len(f["data"])) for f in back] or pasted)
+r = ask({"got": "save"})
+check("the photo is saved in the gallery, the rest in Downloads", r.get("ok") and "Saved in your gallery." in r.get("said", "") and "2 saved in Downloads" in r.get("said", ""), r)
+time.sleep(2)
+for path, data in (("/sdcard/Pictures/Deck/Photo.png", wanted["Photo.png"]), ("/sdcard/Download/Deck/Invoice è.pdf", wanted["Invoice è.pdf"])):
+    subprocess.run(["adb", "pull", path, "pulled"], capture_output=True)
+    check(f"{path.split('/')[-1]} is whole", os.path.exists("pulled") and open("pulled", "rb").read() == data)
+    if os.path.exists("pulled"): os.remove("pulled")
+queue.append({"do": {"got": "share"}})
+time.sleep(4)
+picture("4c share")
+check("Android's share screen opens", "ResolverActivity" in shell("dumpsys", "activity", "activities") or "ChooserActivity" in shell("dumpsys", "activity", "activities"))
+shell("input", "keyevent", "KEYCODE_BACK")
+time.sleep(2)
 
 # The PC was restarted: it forgot the conversation, but still knows the phone.
 fake_pc.sessions.clear()

@@ -27,6 +27,7 @@ window.todo = {};
 
 code, secret = secrets.token_hex(8), secrets.token_bytes(32)
 devices, sessions, events, queue, files = {}, {}, [], [], {}
+copied = {}  # what's "on the clipboard" of this PC: {"text": ...} or {"files": {name: data}}
 
 
 def b64(data): return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
@@ -90,6 +91,10 @@ class PC(BaseHTTPRequestHandler):
         elif path == "files":
             events.append({"files": [files[n] for n in body["ids"]]})
             answer = {"ok": True, "files": len(body["ids"]), "blocked": None}
+        elif path == "copied":
+            answer = {"ok": True, "text": copied["text"]} if "text" in copied else {"ok": True, "files": [{"id": n, "name": n, "size": len(d)} for n, d in copied["files"].items()]}
+        elif path == "copiedpart":
+            return AESGCM(session["out"]).encrypt(nonce, b"\1" + copied["files"][body["id"]][body["at"]:body["at"] + (4 << 20)], f"reply\n{path}".encode())
         elif path == "filestop": events.append({"stopped": body["ids"]})
         return AESGCM(session["out"]).encrypt(nonce, json.dumps(answer).encode(), f"reply\n{path}".encode())
 
