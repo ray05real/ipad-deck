@@ -49,7 +49,13 @@ jobs:
       - name: Type on it
         run: |
           set -o pipefail
-          xcodebuild test -project Deck.xcodeproj -scheme Deck -destination "id=$ID" -resultBundlePath result.xcresult 2>&1 | tee test.log | grep -E "DECK|error|Test Case|failed|passed|BUILD" || true
+          xcodebuild build-for-testing -project Deck.xcodeproj -scheme Deck -destination "id=$ID" > build.log 2>&1 || (tail -60 build.log; exit 1)
+          APP=$(find ~/Library/Developer/Xcode/DerivedData -name Deck.app -path "*iphonesimulator*" | head -1)
+          xcrun simctl install "$ID" "$APP"
+          xcrun simctl privacy "$ID" grant photos com.ray05real.ipaddeck
+          python3 Tests/make_screenshot.py new.png
+          xcrun simctl addmedia "$ID" new.png
+          xcodebuild test-without-building -project Deck.xcodeproj -scheme Deck -destination "id=$ID" -resultBundlePath result.xcresult 2>&1 | tee test.log | grep -E "DECK|error|Test Case|failed|passed|BUILD" || true
           grep -q "TEST SUCCEEDED" test.log
 
       - name: Get the pictures

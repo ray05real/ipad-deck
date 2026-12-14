@@ -40,7 +40,11 @@ enum Screenshot {
     static func fresh() async -> UIImage? {
         look()
         var access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        if access == .notDetermined { access = await PHPhotoLibrary.requestAuthorization(for: .readWrite) }
+        if access == .notDetermined {
+            access = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+            // Until Deck is in front again: only then iOS lets it see what's copied.
+            for _ in 0..<20 where UIApplication.shared.applicationState != .active { try? await Task.sleep(nanoseconds: 100_000_000) }
+        }
         guard access == .authorized || access == .limited else { return nil }
         // One that was taken just now may still be on its way.
         let until = Date().addingTimeInterval(Date().timeIntervalSince(taken) < 12 ? 7 : 0)

@@ -78,6 +78,12 @@ final class KeyboardTests: XCTestCase {
         XCTAssertTrue(text("LOG:").contains(expected), name)
     }
 
+    /// A screenshot that was just taken (see make_screenshot.py) goes before what's copied, once.
+    func testAScreenshot() {
+        UIPasteboard.general.string = "copied earlier"
+        clip("a new screenshot", "picture:60x90:21600:top=0,0,255:bottom=255,0,0")
+    }
+
     /// What's copied on the device, ready for the PC.
     func testPaste() {
         UIPasteboard.general.string = "https://example.com/a?b=1"
