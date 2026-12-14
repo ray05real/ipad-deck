@@ -70,7 +70,7 @@ struct PanelView: UIViewRepresentable {
             #if DEBUG
             if body["paste"] as? String == "test" {  // for KeyboardTest.swift: show what would be sent
                 let (copied, problem) = await Clipboard.read(in: view)
-                let data = try? JSONSerialization.data(withJSONObject: copied ?? ["error": problem])
+                let data = try? JSONSerialization.data(withJSONObject: copied ?? ["error": problem + Screenshot.report()])
                 return (data.map { String(decoding: $0, as: UTF8.self) } ?? "{}", nil)
             }
             #endif

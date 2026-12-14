@@ -71,6 +71,21 @@ enum Screenshot {
         return nil
     }
 
+    #if DEBUG
+    /// For KeyboardTests.swift: what there was to choose from.
+    static func report() -> String {
+        let options = PHFetchOptions()
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        let found = PHAsset.fetchAssets(with: .image, options: options)
+        let first = (0..<min(3, found.count)).map { i -> String in
+            let a = found.object(at: i)
+            return "\(a.pixelWidth)x\(a.pixelHeight) type \(a.mediaSubtypes.rawValue) \(Int(Date().timeIntervalSince(a.creationDate ?? .distantPast)))s ago"
+        }
+        return " [access \(PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue), \(found.count) pictures: \(first.joined(separator: ", ")); "
+            + "copied \(Int(min(99999, Date().timeIntervalSince(copiedAfter))))s ago]"
+    }
+    #endif
+
     private static func load(_ asset: PHAsset) async -> UIImage? {
         let options = PHImageRequestOptions()
         options.isNetworkAccessAllowed = true

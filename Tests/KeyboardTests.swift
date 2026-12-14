@@ -80,7 +80,10 @@ final class KeyboardTests: XCTestCase {
 
     /// A screenshot that was just taken (see make_screenshot.py) goes before what's copied, once.
     func testAScreenshot() {
+        app.terminate()
         UIPasteboard.general.string = "copied earlier"
+        app.launch()  // what was copied before that counts as older
+        XCTAssertTrue(app.webViews.buttons["Open"].waitForExistence(timeout: 30))
         clip("a new screenshot", "picture:60x90:21600:top=0,0,255:bottom=255,0,0")
     }
 
