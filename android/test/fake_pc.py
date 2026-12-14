@@ -7,7 +7,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:">
 </head><body style="background:#123;color:#fff;font:20px sans-serif"><h1>Panel is here</h1><p id=said></p><input id=own placeholder="own box" style="position:fixed;bottom:8px;left:8px;font-size:20px"><script>
 const ask = (m) => webkit.messageHandlers.deck.postMessage(m);
 const pc = (path, body) => ask({path, body: JSON.stringify(body)});
