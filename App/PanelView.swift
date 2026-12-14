@@ -10,11 +10,14 @@ struct PanelView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(deck: deck) }
 
-    func makeUIView(context: Context) -> WKWebView {
+    func makeUIView(context: Context) -> PanelContainer {
         let settings = WKWebViewConfiguration()
         settings.websiteDataStore = .nonPersistent()
         settings.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "deck")
-        let web = WKWebView(frame: .zero, configuration: settings)
+        // Tells the panel that this app has its own keyboard (see Keyboard.swift).
+        settings.userContentController.addUserScript(
+            WKUserScript(source: "window.deckApp = { keyboard: 1 };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        let web = PanelWebView(frame: .zero, configuration: settings)
         web.navigationDelegate = context.coordinator
         web.isOpaque = false
         web.backgroundColor = UIColor(Color.deckBackground)
@@ -23,18 +26,21 @@ struct PanelView: UIViewRepresentable {
         web.scrollView.bounces = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.allowsLinkPreview = false
-        return web
+        let view = PanelContainer(web: web)
+        context.coordinator.view = view
+        return view
     }
 
-    func updateUIView(_ web: WKWebView, context: Context) {
+    func updateUIView(_ view: PanelContainer, context: Context) {
         guard context.coordinator.shown != html else { return }
         context.coordinator.shown = html
-        web.loadHTMLString(html, baseURL: nil)
+        view.show(html)
     }
 
     @MainActor
     final class Coordinator: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
         let deck: DeckClient
+        weak var view: PanelContainer?
         var shown: String?
         private let haptic = UIImpactFeedbackGenerator(style: .medium)
 
@@ -45,6 +51,14 @@ struct PanelView: UIViewRepresentable {
             guard let body = message.body as? [String: Any] else { return (nil, "bad message") }
             if body["haptic"] != nil {
                 haptic.impactOccurred()
+                return ("", nil)
+            }
+            if let wanted = body["keyboard"] as? String {
+                switch wanted {
+                case "open": view?.typer.open(body)
+                case "clear": view?.typer.clear(body["start"] as? String ?? "")
+                default: view?.typer.close()
+                }
                 return ("", nil)
             }
             if body["scan"] != nil {
@@ -68,7 +82,7 @@ struct PanelView: UIViewRepresentable {
 
         /// If iPadOS closed the page to free memory, show it again.
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            if let shown { webView.loadHTMLString(shown, baseURL: nil) }
+            if let shown { view?.show(shown) }
         }
     }
 }

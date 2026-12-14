@@ -30,3 +30,25 @@ targets:
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: "YES"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+  # Types on a simulated iPad and iPhone and looks at what arrives (.github/workflows/test.yml).
+  DeckTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Deck
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ray05real.ipaddeck.tests
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_TARGET_NAME: Deck
+schemes:
+  Deck:
+    build:
+      targets:
+        Deck: all
+        DeckTests: [test]
+    test:
+      config: Debug
+      targets: [DeckTests]

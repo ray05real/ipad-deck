@@ -1,0 +1,65 @@
+# Tries the keyboard on a simulated iPad and iPhone. Runs for changes on other branches, before they go to main.
+name: Try it on a simulator
+
+on:
+  push:
+    branches-ignore: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iPad, iPhone]
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use the newest Xcode
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          [ -z "$XCODE" ] && XCODE=$(ls -d /Applications/Xcode_*.app | grep -iv beta | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: Make the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Start the simulator
+        run: |
+          xcrun simctl list devices available
+          if [ "${{ matrix.device }}" = iPad ]; then WANT='iPad Air 11'; else WANT='iPhone [0-9]'; fi
+          ID=$(xcrun simctl list devices available | grep -E "$WANT" | tail -1 | grep -oE '[0-9A-F-]{36}')
+          echo "ID=$ID" >> "$GITHUB_ENV"
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
+          xcrun simctl boot "$ID"
+          xcrun simctl bootstatus "$ID" -b
+          xcrun simctl spawn "$ID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
+          xcrun simctl spawn "$ID" defaults write com.apple.keyboard.preferences DidShowGestureKeyboardIntroduction -bool true
+
+      - name: Type on it
+        run: |
+          set -o pipefail
+          xcodebuild test -project Deck.xcodeproj -scheme Deck -destination "id=$ID" -resultBundlePath result.xcresult 2>&1 | tee test.log | grep -E "DECK|error|Test Case|failed|passed|BUILD" || true
+          grep -q "TEST SUCCEEDED" test.log
+
+      - name: Get the pictures
+        if: always()
+        run: xcrun xcresulttool export attachments --path result.xcresult --output-path pictures || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.device }}
+          path: |
+            pictures
+            test.log
+          retention-days: 7

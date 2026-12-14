@@ -8,7 +8,7 @@ struct DeckApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            content
                 .environmentObject(deck)
                 .preferredColorScheme(.dark)
                 .statusBarHidden(true)
@@ -19,6 +19,16 @@ struct DeckApp: App {
                     if scenePhase == .active { await deck.run() }
                 }
         }
+    }
+}
+
+extension DeckApp {
+    @ViewBuilder private var content: some View {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-keyboard-test") { KeyboardTestView() } else { RootView() }
+        #else
+        RootView()
+        #endif
     }
 }
 
