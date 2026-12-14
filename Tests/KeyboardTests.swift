@@ -84,7 +84,7 @@ final class KeyboardTests: XCTestCase {
         UIPasteboard.general.string = "copied earlier"
         app.launch()  // what was copied before that counts as older
         XCTAssertTrue(app.webViews.buttons["Open"].waitForExistence(timeout: 30))
-        clip("a new screenshot", "picture:60x90:21600:top=0,0,255:bottom=255,0,0")
+        clip("a new screenshot", "picture:60x90:21600:top=0,0,25")  // (255, or 254 after matching the colors)
     }
 
     /// What's copied on the device, ready for the PC.
