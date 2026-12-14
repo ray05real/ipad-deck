@@ -39,6 +39,14 @@
             android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/shared" />
         </provider>
+        <!-- Not needed here, and it ties Deck to Google Play services: when those restart, Android would close Deck, too -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data android:name="androidx.emoji2.text.EmojiCompatInitializer" tools:node="remove" />
+        </provider>
         <!-- The camera screen turns with the phone -->
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
