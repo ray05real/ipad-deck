@@ -6,6 +6,12 @@ import UIKit
 @MainActor
 enum Screenshot {
     private static let sentKey = "sentScreenshot"
+    /// How old it may be, in seconds. (GitHub's simulators can take a long time to start.)
+    #if DEBUG
+    private static let oldest: TimeInterval = 3600
+    #else
+    private static let oldest: TimeInterval = 600
+    #endif
     /// When a screenshot was taken while Deck was open. iOS saves it a few seconds later.
     private static var taken = Date.distantPast
     /// The clipboard's number when Deck last looked, and between which moments it got its present contents.
@@ -63,7 +69,7 @@ enum Screenshot {
 
     private static func newest() -> PHAsset? {
         let options = PHFetchOptions()
-        options.predicate = NSPredicate(format: "creationDate > %@", Date().addingTimeInterval(-300) as NSDate)
+        options.predicate = NSPredicate(format: "creationDate > %@", Date().addingTimeInterval(-oldest) as NSDate)
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         options.fetchLimit = 20
         let found = PHAsset.fetchAssets(with: .image, options: options)
