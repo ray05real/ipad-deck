@@ -65,7 +65,13 @@ final class KeyboardTests: XCTestCase {
         press("Nothing")
         press("Clip")
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Paste"]
-        if allow.waitForExistence(timeout: 6) { allow.tap() }
+        let apples = app.buttons["Paste"].firstMatch
+        let soon = Date().addingTimeInterval(8)
+        while Date() < soon, !text("LOG:").contains(":", after: "LOG:") {
+            if allow.exists { print("DECK iOS asks for permission"); allow.tap(); break }
+            if apples.exists { print("DECK Apple's Paste button shows"); picture("8 \(name)"); apples.tap(); break }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
         let until = Date().addingTimeInterval(10)
         while !text("LOG:").contains(":", after: "LOG:"), Date() < until { Thread.sleep(forTimeInterval: 0.3) }
         print("DECK \(name): \(text("LOG:"))")

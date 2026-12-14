@@ -60,7 +60,8 @@ final class Typer: UITextView, UITextViewDelegate {
         suggestions = suggest
         hideSuggestions()
         clear(options["start"] as? String ?? "")
-        if !isFirstResponder { becomeFirstResponder() } else if different { reloadInputViews() }
+        // Already open: have another look, for the right settings and for a capital at the start of a new text.
+        if !isFirstResponder { becomeFirstResponder() } else if different || start.isEmpty { reloadInputViews() }
     }
 
     /// Start over with an empty text. A "start" of ", " makes the keyboard see the middle of a sentence.

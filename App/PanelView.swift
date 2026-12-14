@@ -69,7 +69,7 @@ struct PanelView: UIViewRepresentable {
             }
             #if DEBUG
             if body["paste"] as? String == "test" {  // for KeyboardTest.swift: show what would be sent
-                let (copied, problem) = await Clipboard.read()
+                let (copied, problem) = await Clipboard.read(in: view)
                 let data = try? JSONSerialization.data(withJSONObject: copied ?? ["error": problem])
                 return (data.map { String(decoding: $0, as: UTF8.self) } ?? "{}", nil)
             }
@@ -91,7 +91,7 @@ struct PanelView: UIViewRepresentable {
 
         /// Sends what's copied on this device to the PC, which pastes it. Returns the PC's answer.
         private func paste() async -> String {
-            let (copied, problem) = await Clipboard.read()
+            let (copied, problem) = await Clipboard.read(in: view)
             guard let copied, let data = try? JSONSerialization.data(withJSONObject: copied) else {
                 let answer = try? JSONSerialization.data(withJSONObject: ["ok": false, "error": problem] as [String: Any])
                 return answer.map { String(decoding: $0, as: UTF8.self) } ?? "{}"
