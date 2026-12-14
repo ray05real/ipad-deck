@@ -52,6 +52,12 @@ struct RootView: View {
                 WaitingView()
             }
         }
+        #if DEBUG
+        .task {  // for ios_send.py
+            let words = ProcessInfo.processInfo.arguments
+            if let i = words.firstIndex(of: "-pair"), i + 1 < words.count, let code = PairingCode(link: words[i + 1]) { connect(code) }
+        }
+        #endif
         // The iPad's own camera can open the code, too. Ask first, in case it came from somewhere else.
         .onOpenURL { url in
             guard let code = PairingCode(link: url.absoluteString) else { return }

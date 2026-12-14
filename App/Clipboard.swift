@@ -5,38 +5,57 @@ import UniformTypeIdentifiers
 enum Clipboard {
     static let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
 
-    /// Either something to send, or what to tell you instead.
-    @MainActor
-    static func read(in view: UIView?) async -> (body: [String: Any]?, problem: String) {
-        // A screenshot that was just taken goes first: that's usually what you want to show.
-        if let picture = await Screenshot.fresh() { return await packed(picture) }
-        let board = UIPasteboard.general
-        guard board.hasImages || board.hasStrings || board.hasURLs else {
-            return (nil, "There’s nothing copied on this \(device) yet. Take a screenshot, or copy a text, a link or a picture first.")
-        }
-        // iOS may ask for permission here. If it isn't given, it hands over nothing.
-        if board.hasImages, let image = board.image { return await packed(image) }
-        if let text = board.string ?? board.url?.absoluteString, !text.isEmpty { return (["text": text], "") }
-        // Apple's own Paste button needs no permission: tapping it is the permission.
-        if let view, let copied = await PasteButton.ask(in: view) {
-            if let image = copied as? UIImage { return await packed(image) }
-            if let text = copied as? String, !text.isEmpty { return (["text": text], "") }
-        }
-        return (nil, "Nothing was pasted. You can always allow it in Settings › Apps › Deck › Paste from Other Apps.")
+    enum Copied {
+        /// A text or a picture, pasted as what it is.
+        case body([String: Any])
+        case files([Outgoing])
+        /// What to tell you instead.
+        case problem(String)
     }
 
     @MainActor
-    private static func packed(_ image: UIImage) async -> (body: [String: Any]?, problem: String) {
-        let body = await Task.detached(priority: .userInitiated) { pack(image) }.value
-        return (body, "That picture couldn’t be read.")
+    static func read(in view: UIView?, loading: () -> Void = {}) async -> Copied {
+        // A screenshot that was just taken goes first: that's usually what you want to show.
+        if let picture = await Screenshot.fresh() { return await packed(picture) }
+        let board = UIPasteboard.general
+        let providers = board.itemProviders
+        guard !providers.isEmpty || board.hasImages || board.hasStrings || board.hasURLs else {
+            return .problem("There’s nothing copied on this \(device) yet. Take a screenshot, or copy a text, a link, a picture or a file first.")
+        }
+        // iOS may ask for permission here. If it isn't given, it hands over nothing.
+        let asFiles = providers.filter { Outgoing.isFile($0) }
+        if !asFiles.isEmpty || providers.count > 1 && board.hasImages {  // videos, documents, or several pictures
+            loading()
+            let files = await Outgoing.load(asFiles.isEmpty ? providers : asFiles)
+            if !files.isEmpty { return .files(files) }
+        } else if board.hasImages, let image = board.image {
+            return await packed(image, original: providers.first)
+        } else if let text = board.string ?? board.url?.absoluteString, !text.isEmpty {
+            return .body(["text": text])
+        }
+        // Apple's own Paste button needs no permission: tapping it is the permission.
+        if let view, let copied = await PasteButton.ask(in: view) {
+            if let files = copied as? [Outgoing], !files.isEmpty { return .files(files) }
+            if let image = copied as? UIImage { return await packed(image) }
+            if let text = copied as? String, !text.isEmpty { return .body(["text": text]) }
+        }
+        return .problem("Nothing was pasted. You can always allow it in Settings › Apps › Deck › Paste from Other Apps.")
+    }
+
+    /// Every pixel of it. Only a really big photo goes as a file instead, because as pixels it would be huge.
+    @MainActor
+    private static func packed(_ image: UIImage, original: NSItemProvider? = nil) async -> Copied {
+        if let body = await Task.detached(priority: .userInitiated, operation: { pack(image) }).value { return .body(body) }
+        if let original, let file = await Outgoing.load([original]).first { return .files([file]) }
+        if let file = await Task.detached(operation: { Outgoing.jpeg(image) }).value { return .files([file]) }
+        return .problem("That picture couldn’t be read.")
     }
 
     /// A picture as plain pixels, zipped, which the PC can read without any extras.
     private static func pack(_ image: UIImage) -> [String: Any]? {
         let full = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
-        guard full.width >= 1, full.height >= 1 else { return nil }
-        let shrink = min(1, 2800 / max(full.width, full.height))
-        let width = max(1, Int(full.width * shrink)), height = max(1, Int(full.height * shrink))
+        guard full.width >= 1, full.height >= 1, full.width * full.height <= 20_000_000, max(full.width, full.height) <= 8000 else { return nil }
+        let width = Int(full.width.rounded()), height = Int(full.height.rounded())
         var pixels = Data(count: width * height * 4)
         let drawn = pixels.withUnsafeMutableBytes { memory -> Bool in
             let order = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue  // B, G, R, A
@@ -53,7 +72,7 @@ enum Clipboard {
             UIGraphicsPopContext()
             return true
         }
-        guard drawn, let small = try? (pixels as NSData).compressed(using: .zlib) else { return nil }
+        guard drawn, let small = try? (pixels as NSData).compressed(using: .zlib), small.length < 28_000_000 else { return nil }
         return ["image": (small as Data).base64EncodedString(), "width": width, "height": height]
     }
 }
@@ -75,7 +94,7 @@ final class PasteButton: UIView {
         autoresizingMask = [.flexibleWidth, .flexibleHeight]
         backgroundColor = UIColor.black.withAlphaComponent(0.55)
         pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [
-            UTType.image.identifier, UTType.url.identifier, UTType.plainText.identifier, UTType.utf8PlainText.identifier])
+            UTType.image.identifier, UTType.movie.identifier, UTType.audio.identifier, UTType.pdf.identifier, UTType.data.identifier, UTType.item.identifier, UTType.url.identifier, UTType.plainText.identifier, UTType.utf8PlainText.identifier])
 
         let look = UIPasteControl.Configuration()
         look.displayMode = .iconAndLabel
@@ -115,7 +134,11 @@ final class PasteButton: UIView {
     }
 
     override func paste(itemProviders: [NSItemProvider]) {
-        if let picture = itemProviders.first(where: { $0.canLoadObject(ofClass: UIImage.self) }) {
+        let files = itemProviders.filter { Outgoing.isFile($0) }
+        let pictures = itemProviders.filter { $0.canLoadObject(ofClass: UIImage.self) }
+        if !files.isEmpty || pictures.count > 1 {
+            Task { @MainActor in self.finish(await Outgoing.load(files.isEmpty ? pictures : files)) }
+        } else if let picture = itemProviders.first(where: { $0.canLoadObject(ofClass: UIImage.self) }) {
             _ = picture.loadObject(ofClass: UIImage.self) { image, _ in DispatchQueue.main.async { self.finish(image) } }
         } else if let words = itemProviders.first(where: { $0.canLoadObject(ofClass: NSString.self) }) {
             _ = words.loadObject(ofClass: NSString.self) { text, _ in DispatchQueue.main.async { self.finish(text as? String) } }

@@ -18,7 +18,7 @@ struct PanelView: UIViewRepresentable {
         // (Clipboard.swift), and on an iPhone, its own orientation lock (Turn.swift).
         let turn = UIDevice.current.userInterfaceIdiom == .phone ? 1 : 0
         settings.userContentController.addUserScript(
-            WKUserScript(source: "window.deckApp = { keyboard: 1, paste: 1, turn: \(turn), name: '\(Clipboard.device)' };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            WKUserScript(source: "window.deckApp = { keyboard: 1, paste: 1, files: 1, turn: \(turn), name: '\(Clipboard.device)' };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let web = PanelWebView(frame: .zero, configuration: settings)
         web.navigationDelegate = context.coordinator
         web.isOpaque = false
@@ -69,12 +69,32 @@ struct PanelView: UIViewRepresentable {
             }
             #if DEBUG
             if body["paste"] as? String == "test" {  // for KeyboardTest.swift: show what would be sent
-                let (copied, problem) = await Clipboard.read(in: view)
-                let data = try? JSONSerialization.data(withJSONObject: copied ?? ["error": problem + Screenshot.report()])
-                return (data.map { String(decoding: $0, as: UTF8.self) } ?? "{}", nil)
+                switch await Clipboard.read(in: view) {
+                case .body(let body): return (words(body), nil)
+                case .files(let files): return (words(["text": "files " + files.map(\.name).joined(separator: ", ")]), nil)
+                case .problem(let problem): return (words(["error": problem + Screenshot.report()]), nil)
+                }
+            }
+            if let size = body["sendTest"] as? Int {  // for ios_send.py: a file that's made up, through everything but the choosing
+                let made = FileManager.default.temporaryDirectory.appendingPathComponent("Made up.mov")
+                var bytes = Data(count: size)
+                for i in stride(from: 0, to: size, by: 97) { bytes[i] = UInt8(truncatingIfNeeded: i / 97) }
+                try? bytes.write(to: made)
+                let provider = NSItemProvider(contentsOf: made)
+                provider?.suggestedName = "Made up"
+                let isFile = provider.map { Outgoing.isFile($0) } ?? false
+                let files = await Outgoing.load([provider].compactMap { $0 })
+                var answer = await deck.send(files) { self.sending($0) }
+                answer["isFile"] = isFile
+                return (words(answer), nil)
             }
             #endif
             if body["paste"] != nil { return (await paste(), nil) }
+            if let what = body["pick"] as? String { return (await pick(what), nil) }
+            if body["stopSending"] != nil {
+                deck.stopped = true
+                return ("", nil)
+            }
             if body["scan"] != nil {
                 deck.scanning = true
                 return ("", nil)
@@ -89,18 +109,44 @@ struct PanelView: UIViewRepresentable {
             }
         }
 
+        private func words(_ answer: [String: Any]) -> String {
+            (try? JSONSerialization.data(withJSONObject: answer)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        }
+
+        /// Shows how far sending is. nil = it's done.
+        private func sending(_ what: [String: Any]?) {
+            view?.web.callAsyncJavaScript("window.deckSending?.(what)", arguments: ["what": what ?? NSNull()], in: nil, in: .page, completionHandler: nil)
+        }
+
         /// Sends what's copied on this device to the PC, which pastes it. Returns the PC's answer.
         private func paste() async -> String {
-            let (copied, problem) = await Clipboard.read(in: view)
-            guard let copied, let data = try? JSONSerialization.data(withJSONObject: copied) else {
-                let answer = try? JSONSerialization.data(withJSONObject: ["ok": false, "error": problem] as [String: Any])
-                return answer.map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+            let copied = await Clipboard.read(in: view) { self.sending(["text": "Getting it ready…", "part": 0]) }
+            switch copied {
+            case .problem(let problem):
+                return words(["ok": false, "error": problem])
+            case .files(let files):
+                return await send(files)
+            case .body(let body):
+                guard let data = try? JSONSerialization.data(withJSONObject: body) else { return words(["ok": false, "error": "That couldn’t be read."]) }
+                _ = try? await deck.request("ping", Data("{}".utf8))  // the PC only takes big messages in a conversation that's going
+                guard let answer = try? await deck.request("paste", data) else {
+                    return words(["ok": false, "error": "Can’t reach your PC."])
+                }
+                return String(decoding: answer, as: UTF8.self)
             }
-            _ = try? await deck.request("ping", Data("{}".utf8))  // the PC only takes big messages in a conversation that's going
-            guard let answer = try? await deck.request("paste", data) else {
-                return #"{"ok":false,"error":"Can’t reach your PC."}"#
-            }
-            return String(decoding: answer, as: UTF8.self)
+        }
+
+        /// Choose photos, videos or files on this device, and paste them on the PC.
+        private func pick(_ what: String) async -> String {
+            guard let view else { return "{}" }
+            let files = await FilePicker.ask(what, over: view) { self.sending(["text": "Getting it ready…", "part": 0]) }
+            guard !files.isEmpty else { return words(["ok": false, "cancelled": true]) }
+            return await send(files)
+        }
+
+        private func send(_ files: [Outgoing]) async -> String {
+            defer { Outgoing.tidy() }
+            return words(await deck.send(files) { self.sending($0) })
         }
 
         /// The panel is one page and never goes anywhere else.

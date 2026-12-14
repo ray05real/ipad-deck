@@ -50,6 +50,8 @@ final class DeckClient: ObservableObject {
     private var search: Task<Void, Never>?
     private var lastSearch = Date.distantPast
     private var misses = 0
+    /// Stop sending files (Files.swift).
+    var stopped = false
 
     private static let storeKey = "pairing2"
 
@@ -163,7 +165,7 @@ final class DeckClient: ObservableObject {
             let number = count
             let sealed = try Crypto.seal(body, key: link.toPC, count: number, about: "request\n\(path)")
             let answer = await Self.post("http://\(link.host):\(pairing.port)/api/\(path)", sealed,
-                                         timeout: path == "press" || path == "paste" ? 60 : 5,
+                                         timeout: ["press", "paste", "filepart", "files"].contains(path) ? 60 : 5,
                                          headers: ["X-Deck-Session": link.session, "X-Deck-Count": String(number)])
             if let (data, code) = answer, code == 200,
                let opened = try? Crypto.open(data, key: link.toDevice, count: number, about: "reply\n\(path)") {

@@ -26,7 +26,7 @@ window.todo = {};
 </script></body></html>"""
 
 code, secret = secrets.token_hex(8), secrets.token_bytes(32)
-devices, sessions, events, queue = {}, {}, [], []
+devices, sessions, events, queue, files = {}, {}, [], [], {}
 
 
 def b64(data): return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
@@ -72,12 +72,25 @@ class PC(BaseHTTPRequestHandler):
         if session is None or count in session["used"]: raise PermissionError
         session["used"].add(count)
         nonce = count.to_bytes(12, "big")
-        body = json.loads(AESGCM(session["in"]).decrypt(nonce, raw, f"request\n{path}".encode()))
+        body = AESGCM(session["in"]).decrypt(nonce, raw, f"request\n{path}".encode())
+        if path != "filepart": body = json.loads(body)
         answer = {"ok": True, "panel": "1"}
         if path == "panel": answer["html"] = PAGE
         elif path == "next": answer = queue.pop(0) if queue else {}
         elif path == "event": events.append(body)
         elif path == "paste": events.append({"paste": {k: v if k != "image" else base64.b64decode(v) for k, v in body.items()}})
+        elif path == "filestart":
+            number = secrets.token_hex(16)
+            files[number] = {**body, "data": bytearray()}
+            answer = {"ok": True, "id": number, "piece": 4 << 20}
+        elif path == "filepart":
+            file, place = files[body[:16].hex()], int.from_bytes(body[16:24], "big")
+            if place == len(file["data"]): file["data"] += body[24:]
+            answer = {"ok": place + len(body) - 24 <= len(file["data"]), "have": len(file["data"])}
+        elif path == "files":
+            events.append({"files": [files[n] for n in body["ids"]]})
+            answer = {"ok": True, "files": len(body["ids"]), "blocked": None}
+        elif path == "filestop": events.append({"stopped": body["ids"]})
         return AESGCM(session["out"]).encrypt(nonce, json.dumps(answer).encode(), f"reply\n{path}".encode())
 
 
