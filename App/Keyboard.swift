@@ -15,6 +15,12 @@ final class Typer: UITextView, UITextViewDelegate {
     private var start = ""
     private var suggestions = false
     private var held: Set<UIKeyboardHIDUsage> = []
+    /// Where the finger was on the keyboard, while it's moving the text cursor.
+    private var finger: CGPoint?
+    /// Where the text cursor was in the text here, and when the text last changed.
+    private var place = 0
+    private var typedAt = Date.distantPast
+    private var strayed = false
     private var repeating: Task<Void, Never>?
 
     init() {
@@ -61,8 +67,10 @@ final class Typer: UITextView, UITextViewDelegate {
     func clear(_ start: String) {
         round += 1
         self.start = start
+        strayed = false
+        place = (start as NSString).length
         text = start
-        selectedRange = NSRange(location: (start as NSString).length, length: 0)
+        selectedRange = NSRange(location: place, length: 0)
     }
 
     func close() { if isFirstResponder { resignFirstResponder() } }
@@ -82,6 +90,8 @@ final class Typer: UITextView, UITextViewDelegate {
 
     func textViewDidChange(_ textView: UITextView) {
         let now = text ?? ""
+        typedAt = Date()
+        place = (now as NSString).length
         tell?(["text": now, "round": round, "start": start])
         if now.contains("\n") || now.utf16.count > 4000 { clear("") }
     }
@@ -92,13 +102,54 @@ final class Typer: UITextView, UITextViewDelegate {
         if text.isEmpty { tell?(["key": "backspace"]) } else { super.deleteBackward() }
     }
 
-    /// The text cursor always stays at the end: the PC's is at the end of what was typed, too.
+    // MARK: Moving the text cursor
+
+    /// Holding the space bar and sliding moves the text cursor, as everywhere on iOS. Here that's the one on the PC, so
+    /// it also works in text that was already there.
+    override func beginFloatingCursor(at point: CGPoint) { finger = point }
+
+    override func updateFloatingCursor(at point: CGPoint) {
+        guard let from = finger else { return }
+        let step = CGSize(width: 9, height: 24)
+        let x = Int((point.x - from.x) / step.width), y = Int((point.y - from.y) / step.height)
+        guard x != 0 || y != 0 else { return }
+        finger = CGPoint(x: from.x + CGFloat(x) * step.width, y: from.y + CGFloat(y) * step.height)
+        tell?(["arrows": ["x": x, "y": y]])
+    }
+
+    override func endFloatingCursor() {
+        guard finger != nil else { return }
+        finger = nil
+        tell?(["arrows": ["end": true]])
+        clear(", ")  // the PC's text cursor is somewhere else now
+    }
+
+    /// Some ways of moving the cursor (two fingers on the iPad's keyboard) move it in the text here instead. Pass on how
+    /// far. Anything that happens around typing is iOS at work, though: then the cursor belongs at the end.
     func textViewDidChangeSelection(_ textView: UITextView) {
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.markedTextRange == nil, self.selectedRange.length == 0 else { return }
-            let end = (self.text as NSString).length
-            if self.selectedRange.location != end { self.selectedRange = NSRange(location: end, length: 0) }
+            guard let self, self.finger == nil, self.markedTextRange == nil, self.selectedRange.length == 0 else { return }
+            let now = self.selectedRange.location, text = self.text as NSString
+            guard now != self.place else { return }
+            if Date().timeIntervalSince(self.typedAt) < 0.6 {
+                self.selectedRange = NSRange(location: text.length, length: 0)
+                self.place = text.length
+                return
+            }
+            let between = text.substring(with: NSRange(location: min(now, self.place), length: abs(now - self.place)))
+            self.tell?(["arrows": ["x": now < self.place ? -between.count : between.count]])
+            self.place = now
+            self.strayed = now != text.length
         }
+    }
+
+    /// Typing after the cursor was moved: start over from there.
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText words: String) -> Bool {
+        guard strayed else { return true }
+        tell?(["arrows": ["end": true]])
+        clear(", ")
+        if words.isEmpty { deleteBackward() } else { insertText(words) }
+        return false
     }
 
     func textViewDidBeginEditing(_ textView: UITextView) { changed?() }
@@ -225,7 +276,8 @@ final class PanelContainer: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         web.frame = bounds
-        typer.frame = CGRect(x: 20, y: safeAreaInsets.top + 10, width: max(100, min(500, bounds.width - 40)), height: 60)
+        // Above the screen, so the little bubble with the correction that iOS shows next to the text isn't in the way.
+        typer.frame = CGRect(x: 20, y: -400, width: max(100, min(500, bounds.width - 40)), height: 60)
     }
 
     func tell(_ event: [String: Any]) {

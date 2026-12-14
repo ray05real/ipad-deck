@@ -14,9 +14,11 @@ struct PanelView: UIViewRepresentable {
         let settings = WKWebViewConfiguration()
         settings.websiteDataStore = .nonPersistent()
         settings.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "deck")
-        // Tells the panel that this app has its own keyboard (see Keyboard.swift).
+        // Tells the panel what this app can do: its own keyboard (Keyboard.swift), pasting what's copied on this device
+        // (Clipboard.swift), and on an iPhone, its own orientation lock (Turn.swift).
+        let turn = UIDevice.current.userInterfaceIdiom == .phone ? 1 : 0
         settings.userContentController.addUserScript(
-            WKUserScript(source: "window.deckApp = { keyboard: 1 };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            WKUserScript(source: "window.deckApp = { keyboard: 1, paste: 1, turn: \(turn), name: '\(Clipboard.device)' };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let web = PanelWebView(frame: .zero, configuration: settings)
         web.navigationDelegate = context.coordinator
         web.isOpaque = false
@@ -61,6 +63,18 @@ struct PanelView: UIViewRepresentable {
                 }
                 return ("", nil)
             }
+            if let wanted = body["turn"] as? String {  // anything else only asks how it's set
+                if let turn = Turn(rawValue: wanted) { Turn.set(turn, in: view?.window?.windowScene) }
+                return (Turn.now.rawValue, nil)
+            }
+            #if DEBUG
+            if body["paste"] as? String == "test" {  // for KeyboardTest.swift: show what would be sent
+                let (copied, problem) = await Clipboard.read()
+                let data = try? JSONSerialization.data(withJSONObject: copied ?? ["error": problem])
+                return (data.map { String(decoding: $0, as: UTF8.self) } ?? "{}", nil)
+            }
+            #endif
+            if body["paste"] != nil { return (await paste(), nil) }
             if body["scan"] != nil {
                 deck.scanning = true
                 return ("", nil)
@@ -73,6 +87,20 @@ struct PanelView: UIViewRepresentable {
             } catch {
                 return (nil, "offline")
             }
+        }
+
+        /// Sends what's copied on this device to the PC, which pastes it. Returns the PC's answer.
+        private func paste() async -> String {
+            let (copied, problem) = await Clipboard.read()
+            guard let copied, let data = try? JSONSerialization.data(withJSONObject: copied) else {
+                let answer = try? JSONSerialization.data(withJSONObject: ["ok": false, "error": problem] as [String: Any])
+                return answer.map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+            }
+            _ = try? await deck.request("ping", Data("{}".utf8))  // the PC only takes big messages in a conversation that's going
+            guard let answer = try? await deck.request("paste", data) else {
+                return #"{"ok":false,"error":"Can’t reach your PC."}"#
+            }
+            return String(decoding: answer, as: UTF8.self)
         }
 
         /// The panel is one page and never goes anywhere else.

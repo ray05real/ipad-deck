@@ -3,6 +3,7 @@ import UIKit
 
 @main
 struct DeckApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var deck = DeckClient()
     @Environment(\.scenePhase) private var scenePhase
 
