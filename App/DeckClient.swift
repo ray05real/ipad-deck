@@ -93,10 +93,10 @@ final class DeckClient: ObservableObject {
         let until = Date().addingTimeInterval(40)
         while Date() < until, !Task.isCancelled {
             for host in code.hosts {
-                guard let (data, status) = await Self.post("http://\(host):\(code.port)/api/pair", body, timeout: 4)
+                guard let (data, answered) = await Self.post("http://\(host):\(code.port)/api/pair", body, timeout: 4)
                 else { continue }
-                if status == 401 { return "That code has expired or was already used. Show a new one on your PC." }
-                guard status == 200,
+                if answered == 401 { return "That code has expired or was already used. Show a new one on your PC." }
+                guard answered == 200,
                       let reply = try? JSONDecoder().decode(BoxReply.self, from: data),
                       let answer = Data(base64url: reply.box),
                       let answerBox = try? AES.GCM.SealedBox(combined: answer),
