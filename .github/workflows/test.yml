@@ -62,6 +62,7 @@ jobs:
           python3 Tests/make_screenshot.py new.png
           xcrun simctl addmedia "$ID" new.png
           ONLY=$(git log -1 --format=%B | sed -n 's/^only: //p')  # a last line like "only: testPaste" skips the others
+          if [ "$ONLY" = none ]; then exit 0; fi
           xcodebuild test-without-building -project Deck.xcodeproj -scheme Deck -destination "id=$ID" ${ONLY:+-only-testing:DeckTests/KeyboardTests/$ONLY} -resultBundlePath result.xcresult 2>&1 | tee test.log | grep -E "DECK|error|Test Case|failed|passed|BUILD" || true
           grep -qE "TEST (EXECUTE )?SUCCEEDED" test.log
 

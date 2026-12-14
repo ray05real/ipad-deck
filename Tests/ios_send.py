@@ -21,6 +21,7 @@ def wait(test, seconds):
 
 
 fake_pc.start()
+subprocess.run(["xcrun", "simctl", "privacy", sys.argv[1], "grant", "photos-add", APP])  # before it starts: iOS closes an app when this changes
 subprocess.run(["xcrun", "simctl", "launch", "--terminate-running-process", sys.argv[1], APP, "-pair", fake_pc.link("127.0.0.1", 8765)], check=True)
 check("connects", wait(lambda e: "paired" in e, 240), events)
 start = wait(lambda e: "app" in e, 90)
@@ -43,13 +44,14 @@ def ask(what, seconds=90):
         for e in events[before:]:
             if e.get("did") == what: return json.loads(normalize("NFC", e["answer"] or "{}"))
         time.sleep(0.2)
+    print("DECK no answer to", what, flush=True)
     return {}
 
 
-subprocess.run(["xcrun", "simctl", "privacy", sys.argv[1], "grant", "photos-add", APP])
-ask({"gotTest": 1})
+if not ask({"gotTest": 1}, 40): sys.exit("DECK FAIL Deck doesn't answer anymore")
 fake_pc.copied.update(text="Ciao 🎉 from the PC")
-r = ask({"fetch": True})
+r = ask({"fetch": True}, 40)
+if not r: sys.exit("DECK FAIL no answer about the text")
 check("a text copied on the PC arrives", r.get("ok") and "text" in r and ask({"gotTest": 1}).get("text") == "Ciao 🎉 from the PC", r)
 subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "make_screenshot.py"), "picture.png"], check=True)
 wanted = {"Invoice è.pdf": b"%PDF-1.4" + os.urandom(9_000_000), "Photo.png": open("picture.png", "rb").read(), "empty.txt": b"", "no ending": b"abc"}
