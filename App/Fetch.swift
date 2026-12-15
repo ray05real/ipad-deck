@@ -210,7 +210,8 @@ private final class SaveScreen: NSObject, UIDocumentPickerDelegate {
         let result = await withCheckedContinuation { (waiting: CheckedContinuation<Answer, Never>) in
             me.answer = { waiting.resume(returning: $0) }
             top.present(screen, animated: true)
-            Task {  // if iOS closes it without a word
+            Task {  // if iOS closes it without a word (it can take a moment to open)
+                for _ in 0..<40 where screen.presentingViewController == nil { try? await Task.sleep(nanoseconds: 250_000_000) }
                 repeat { try? await Task.sleep(nanoseconds: 500_000_000) } while screen.presentingViewController != nil
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 me.done(.closed)
