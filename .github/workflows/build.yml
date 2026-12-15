@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: macos-latest  # (xcode-27 Macs were all busy on 15 Dec 2026; the step below takes the newest Xcode there is)
     timeout-minutes: 30
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
