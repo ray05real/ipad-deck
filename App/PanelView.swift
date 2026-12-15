@@ -133,10 +133,13 @@ struct PanelView: UIViewRepresentable {
             let copied = await Clipboard.read(in: view, waiting: { self.sending(["text": "Waiting for your screenshot…", "part": 0]) }) {
                 self.sending(["text": "Getting it ready…", "part": 0])
             }
+            var what = "files"
+            if case .problem(let problem) = copied { what = "nothing, it said: " + problem }
+            if case .body(let body) = copied { what = body["image"] != nil ? "a picture" : "a text" }
+            let note = ["text": "Paste: \(what). \(Screenshot.decision)"]  // for Deck's log: what was chosen, and why
+            if let data = try? JSONSerialization.data(withJSONObject: note) { _ = try? await deck.request("note", data) }
             switch copied {
             case .problem(let problem):
-                let note = ["text": "Paste didn't work: \(problem) [\(Screenshot.notes())]"]
-                if let data = try? JSONSerialization.data(withJSONObject: note) { _ = try? await deck.request("note", data) }
                 return words(["ok": false, "error": problem])
             case .files(let files):
                 return await send(files)

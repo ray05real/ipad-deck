@@ -22,6 +22,13 @@ enum Screenshot {
     private static var copiedBefore = Date.distantPast
     /// What to tell you when a screenshot that Deck saw being taken didn't come in time. Otherwise nil.
     private(set) static var problem: String?
+    /// When Deck last went behind something (another app, a screenshot's preview), and when it came back.
+    private static var away = Date.distantPast
+    private static var back = Date.distantPast
+    /// The clipboard changed while a screenshot that Deck saw was being made: maybe iOS itself, not you copying.
+    private static var copiedWithShot = false
+    /// What the last paste chose, and why, for the PC's log. Nothing from what was copied.
+    private(set) static var decision = ""
 
     static func watch() {
         let center = NotificationCenter.default
@@ -31,8 +38,17 @@ enum Screenshot {
                 seen = taken
             }
         }
-        for name in [UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification] {
-            center.addObserver(forName: name, object: nil, queue: .main) { _ in Task { @MainActor in look() } }
+        center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in
+                look()
+                away = Date()
+            }
+        }
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in
+                look()
+                back = Date()
+            }
         }
         look()
     }
@@ -44,6 +60,7 @@ enum Screenshot {
             clipboard = now
             copiedAfter = looked
             copiedBefore = Date()
+            copiedWithShot = looked >= taken.addingTimeInterval(-1) && looked <= taken.addingTimeInterval(30)
         }
         looked = Date()
     }
@@ -59,28 +76,48 @@ enum Screenshot {
             // Until Deck is in front again: only then iOS lets it see what's copied.
             for _ in 0..<20 where UIApplication.shared.applicationState != .active { try? await Task.sleep(nanoseconds: 100_000_000) }
         }
-        guard access == .authorized || access == .limited else { return nil }
+        guard access == .authorized || access == .limited else {
+            decision = "no screenshot: Deck may not look at Photos [\(notes())]"
+            return nil
+        }
+        let began = Date()
         // One that was taken in Deck in the last 2 minutes is the one you want, unless something was copied after it.
-        // iOS only saves it after a few seconds (later still while its preview is open), so wait for that very one:
-        // not an older one that's still there.
-        let expecting = Date().timeIntervalSince(taken) < 120 && copiedAfter < taken
-        let until = Date().addingTimeInterval(expecting ? 10 : 0)
+        // (A change of the clipboard while its preview was open, that isn't a picture, was most likely iOS itself.)
+        // iOS only saves it after a few seconds, later still while its preview is open: so wait for that very one, not an
+        // older one that's still there.
+        let copiedLater = copiedAfter >= taken && !(copiedWithShot && !UIPasteboard.general.hasImages)
+        let expecting = began.timeIntervalSince(taken) < 120 && !copiedLater
+        // Back from another app just now, with nothing new copied there: a screenshot taken there may still be on its way.
+        var returned = !expecting && began.timeIntervalSince(back) < 20 && copiedAfter < away.addingTimeInterval(-1)
+        var since = expecting ? taken.addingTimeInterval(-3) : returned ? away.addingTimeInterval(-1) : copiedAfter
+        let until = began.addingTimeInterval(expecting ? 10 : returned ? 5 : 0)
+        let why = expecting ? "taken in Deck" : returned ? "maybe taken elsewhere just now" : "any new one"
         var told = false
         while true {
             if let asset = newest(), asset.localIdentifier != UserDefaults.standard.string(forKey: sentKey),
-               let date = asset.creationDate, date > copiedAfter, !expecting || date > taken.addingTimeInterval(-3) {
+               let date = asset.creationDate, date > since {
                 guard let image = await load(asset) else {
                     problem = "iOS couldn’t open your screenshot. Try again."
+                    decision = "screenshot (\(why)) couldn't be opened [\(notes(began))]"
                     return nil
                 }
                 UserDefaults.standard.set(asset.localIdentifier, forKey: sentKey)
                 taken = .distantPast
+                decision = "sent the screenshot (\(why)) [\(notes(began))]"
                 return image
             }
             if Date() >= until {
+                if returned {  // none from just now: then an older one that's still there, as before
+                    returned = false
+                    since = copiedAfter
+                    continue
+                }
                 if expecting {
                     problem = "Your screenshot isn’t in Photos yet. Try again in a moment."
+                    decision = "screenshot (\(why)) didn't arrive [\(notes(began))]"
                     taken = .distantPast  // the next try takes what's there, or what's copied
+                } else {
+                    decision = "no screenshot (\(why)), so what's copied [\(notes(began))]"
                 }
                 return nil
             }
@@ -92,18 +129,21 @@ enum Screenshot {
         }
     }
 
-    /// For the PC's log, when a paste didn't work: what Deck saw, without anything from the pictures themselves.
-    static func notes() -> String {
-        func ago(_ date: Date) -> String {
-            date == .distantPast ? "never" : "\(Int(min(99999, Date().timeIntervalSince(date))))s ago"
-        }
+    private static func ago(_ date: Date) -> String {
+        date == .distantPast ? "never" : "\(Int(min(99999, Date().timeIntervalSince(date))))s ago"
+    }
+
+    /// For the PC's log: what Deck saw, without anything from the pictures or what was copied.
+    static func notes(_ began: Date? = nil) -> String {
         var shot = "none"
         if let asset = newest() {
             shot = ago(asset.creationDate ?? .distantPast)
             if asset.localIdentifier == UserDefaults.standard.string(forKey: sentKey) { shot += " (sent)" }
         }
         let access = PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue
-        return "Photos access \(access), newest screenshot \(shot), one taken in Deck \(ago(seen)), copied \(ago(copiedAfter))"
+        let waited = began.map { String(format: ", waited %.1fs", Date().timeIntervalSince($0)) } ?? ""
+        return "Photos access \(access), newest screenshot \(shot), one taken in Deck \(ago(seen)), back in Deck \(ago(back)), "
+            + "copied \(ago(copiedAfter))" + (copiedWithShot ? " (while a screenshot was made)" : "") + waited
     }
 
     private static func newest() -> PHAsset? {
