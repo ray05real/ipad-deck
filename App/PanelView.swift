@@ -130,9 +130,13 @@ struct PanelView: UIViewRepresentable {
 
         /// Sends what's copied on this device to the PC, which pastes it. Returns the PC's answer.
         private func paste() async -> String {
-            let copied = await Clipboard.read(in: view) { self.sending(["text": "Getting it ready…", "part": 0]) }
+            let copied = await Clipboard.read(in: view, waiting: { self.sending(["text": "Waiting for your screenshot…", "part": 0]) }) {
+                self.sending(["text": "Getting it ready…", "part": 0])
+            }
             switch copied {
             case .problem(let problem):
+                let note = ["text": "Paste didn't work: \(problem) [\(Screenshot.notes())]"]
+                if let data = try? JSONSerialization.data(withJSONObject: note) { _ = try? await deck.request("note", data) }
                 return words(["ok": false, "error": problem])
             case .files(let files):
                 return await send(files)

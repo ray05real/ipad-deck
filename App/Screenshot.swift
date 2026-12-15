@@ -14,16 +14,22 @@ enum Screenshot {
     #endif
     /// When a screenshot was taken while Deck was open. iOS saves it a few seconds later.
     private static var taken = Date.distantPast
+    private static var seen = Date.distantPast  // the same, for the PC's log
     /// The clipboard's number when Deck last looked, and between which moments it got its present contents.
     private static var clipboard = UIPasteboard.general.changeCount
     private static var looked = Date.distantPast
     private static var copiedAfter = Date.distantPast
     private static var copiedBefore = Date.distantPast
+    /// What to tell you when a screenshot that Deck saw being taken didn't come in time. Otherwise nil.
+    private(set) static var problem: String?
 
     static func watch() {
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.userDidTakeScreenshotNotification, object: nil, queue: .main) { _ in
-            Task { @MainActor in taken = Date() }
+            Task { @MainActor in
+                taken = Date()
+                seen = taken
+            }
         }
         for name in [UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification] {
             center.addObserver(forName: name, object: nil, queue: .main) { _ in Task { @MainActor in look() } }
@@ -43,8 +49,10 @@ enum Screenshot {
     }
 
     /// The newest screenshot, if it hasn't been pasted yet and nothing was copied after it. Otherwise nil.
-    static func fresh() async -> UIImage? {
+    /// "waiting" is called when it has to wait for one that iOS is still saving.
+    static func fresh(waiting: () -> Void = {}) async -> UIImage? {
         look()
+        problem = nil
         var access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         if access == .notDetermined {
             access = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
@@ -52,19 +60,50 @@ enum Screenshot {
             for _ in 0..<20 where UIApplication.shared.applicationState != .active { try? await Task.sleep(nanoseconds: 100_000_000) }
         }
         guard access == .authorized || access == .limited else { return nil }
-        // One that was taken just now may still be on its way.
-        let until = Date().addingTimeInterval(Date().timeIntervalSince(taken) < 12 ? 7 : 0)
+        // One that was taken in Deck in the last 2 minutes is the one you want, unless something was copied after it.
+        // iOS only saves it after a few seconds (later still while its preview is open), so wait for that very one:
+        // not an older one that's still there.
+        let expecting = Date().timeIntervalSince(taken) < 120 && copiedAfter < taken
+        let until = Date().addingTimeInterval(expecting ? 10 : 0)
+        var told = false
         while true {
             if let asset = newest(), asset.localIdentifier != UserDefaults.standard.string(forKey: sentKey),
-               let date = asset.creationDate, date > copiedAfter {
-                guard let image = await load(asset) else { return nil }
+               let date = asset.creationDate, date > copiedAfter, !expecting || date > taken.addingTimeInterval(-3) {
+                guard let image = await load(asset) else {
+                    problem = "iOS couldn’t open your screenshot. Try again."
+                    return nil
+                }
                 UserDefaults.standard.set(asset.localIdentifier, forKey: sentKey)
                 taken = .distantPast
                 return image
             }
-            if Date() >= until { return nil }
-            try? await Task.sleep(nanoseconds: 400_000_000)
+            if Date() >= until {
+                if expecting {
+                    problem = "Your screenshot isn’t in Photos yet. Try again in a moment."
+                    taken = .distantPast  // the next try takes what's there, or what's copied
+                }
+                return nil
+            }
+            if !told {
+                told = true
+                waiting()
+            }
+            try? await Task.sleep(nanoseconds: 300_000_000)
         }
+    }
+
+    /// For the PC's log, when a paste didn't work: what Deck saw, without anything from the pictures themselves.
+    static func notes() -> String {
+        func ago(_ date: Date) -> String {
+            date == .distantPast ? "never" : "\(Int(min(99999, Date().timeIntervalSince(date))))s ago"
+        }
+        var shot = "none"
+        if let asset = newest() {
+            shot = ago(asset.creationDate ?? .distantPast)
+            if asset.localIdentifier == UserDefaults.standard.string(forKey: sentKey) { shot += " (sent)" }
+        }
+        let access = PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue
+        return "Photos access \(access), newest screenshot \(shot), one taken in Deck \(ago(seen)), copied \(ago(copiedAfter))"
     }
 
     private static func newest() -> PHAsset? {

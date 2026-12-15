@@ -14,9 +14,10 @@ enum Clipboard {
     }
 
     @MainActor
-    static func read(in view: UIView?, loading: () -> Void = {}) async -> Copied {
+    static func read(in view: UIView?, waiting: () -> Void = {}, loading: () -> Void = {}) async -> Copied {
         // A screenshot that was just taken goes first: that's usually what you want to show.
-        if let picture = await Screenshot.fresh() { return await packed(picture) }
+        if let picture = await Screenshot.fresh(waiting: waiting) { return await packed(picture) }
+        if let problem = Screenshot.problem { return .problem(problem) }  // (not what was copied before it)
         let board = UIPasteboard.general
         let providers = board.itemProviders
         guard !providers.isEmpty || board.hasImages || board.hasStrings || board.hasURLs else {
